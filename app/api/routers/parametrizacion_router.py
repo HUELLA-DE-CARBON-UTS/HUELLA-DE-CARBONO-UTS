@@ -7,7 +7,7 @@ from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.parametrizacion import ActualizacionSedeEntrada, SedeEntrada
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.repositories.adapters.sede_repositorio_sqlalchemy import SedeRepositorioSQLAlchemy
-from app.services.use_cases.gestion_sedes import ActualizarSede, ConsultarSedes
+from app.services.use_cases.gestion_sedes import ActualizarSede, ConsultarRecursosSede, ConsultarSedes
 from app.services.use_cases.registrar_sede import RegistrarSede
 from app.services.mappers import api
 
@@ -114,3 +114,39 @@ def actualizar_sede(
                "responsable": entrada.responsable}
     datos = ActualizarSede(db).ejecutar(idSede, cambios, sesion.documento)
     return responder(200, "Sede actualizada correctamente", datos, funcionalidad="FUN-17")
+
+
+def _sin_permiso(funcionalidad: str, mensaje: str) -> dict:
+    return ejemplo(403, mensaje, None, [
+        {"campo": "sesion", "detalle": f"El rol no tiene autorizada la operación {funcionalidad}"}], funcionalidad)
+
+
+@router.get(
+    "/sedes/{idSede}/recursos",
+    summary="HU-20 Consultar una sede con los usuarios y vehículos que tiene asignados",
+    description="Recibe el identificador o el nombre de la sede, verifica que exista y retorna sus usuarios (IC-15) y "
+                "vehículos (IC-16) con su estado, junto con el total de usuarios y vehículos activos. Requiere el "
+                "permiso FUN-20 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-20", ConsultarRecursosSede.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Consulta de recursos de la sede exitosa", {
+            "idSede": "SED-01", "nombre": "Bucaramanga",
+            "usuarios": [{"documento": "1098765432", "estado": "activo"}],
+            "vehiculos": [{"placa": "TTK-482", "estado": "disponible"}, {"placa": "SXR-215", "estado": "asignado"}],
+            "usuariosActivos": 1, "vehiculosActivos": 2}, None, "FUN-20"),
+        400: ejemplo(400, "El identificador de la sede no es válido", None,
+                     [{"campo": "idSede", "detalle": "Debe tener el formato SED-XX"}], "FUN-20"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-20", "No tiene permiso para consultar la sede"),
+        404: ejemplo(404, "Sede no encontrada", None,
+                     [{"campo": "idSede", "detalle": "No existe una sede con el identificador SED-09"}], "FUN-20"),
+        503: {"description": ConsultarRecursosSede.MENSAJE_503},
+    },
+)
+def consultar_recursos_sede(
+    idSede: str = Path(..., description="Identificador (SED-XX) o nombre de la sede"),
+    _sesion: SesionUsuario = Depends(requiere_permiso("FUN-20", "No tiene permiso para consultar la sede")),
+    db: Session = Depends(get_db),
+):
+    datos = ConsultarRecursosSede(db).ejecutar(idSede)
+    return responder(200, "Consulta de recursos de la sede exitosa", datos, funcionalidad="FUN-20")
