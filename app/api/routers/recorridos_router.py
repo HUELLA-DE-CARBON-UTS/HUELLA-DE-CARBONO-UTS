@@ -9,8 +9,8 @@ from app.api.schemas.recorrido import (
     CancelacionEntrada, CierreEntrada, CorreccionCierreEntrada, RecorridoEntrada, ReprogramacionEntrada)
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.consultas_recorridos import (
-    ConsultarCalculosPendientes, ConsultarConsumoRecorrido, ConsultarHistorialRecorridos,
-    ConsultarPendientesCierre, ConsultarRecorrido, ConsultarRecorridosVehiculo)
+    ConsultarCalculosPendientes, ConsultarConsumoRecorrido, ConsultarEmisionesRecorrido,
+    ConsultarHistorialRecorridos, ConsultarPendientesCierre, ConsultarRecorrido, ConsultarRecorridosVehiculo)
 from app.services.use_cases.gestion_recorridos import (
     CancelarRecorrido, CerrarRecorrido, CorregirCierre, ProgramarRecorrido, ReprogramarRecorrido)
 
@@ -22,6 +22,7 @@ CODIGO = Path(..., description="Código del recorrido, por ejemplo REC-0152")
 FORMATO_CODIGO = [{"campo": "codigoRecorrido", "detalle": "Debe tener el formato REC-0000"}]
 FORMATO_FECHA = [{"campo": "fechaInicial", "detalle": "Formato de fecha no válido. Debe ser YYYY-MM-DD"}]
 RANGO = [{"campo": "fechaInicial", "detalle": "La fecha inicial no puede ser posterior a la fecha final"}]
+FUENTE = "Fuente oficial (valor ilustrativo)"
 
 
 def _sin_permiso(funcionalidad: str, mensaje: str) -> dict:
@@ -399,3 +400,37 @@ def consultar_consumo_recorrido(
 ):
     datos = ConsultarConsumoRecorrido(db).ejecutar(codigo)
     return responder(200, "Consulta del resultado de consumo exitosa", datos, funcionalidad="FUN-49")
+
+
+@router.get(
+    "/{codigo}/emisiones",
+    tags=EMISIONES,
+    summary="HU-53 Consultar las emisiones de un recorrido con el factor y la fuente usados",
+    description="Solo para recorridos «cerrados». Retorna consumo registrado, factor de emisión aplicado, su fuente y "
+                "las emisiones (IC-19). Si las emisiones quedaron pendientes responde 409 con la causa. Requiere el "
+                "permiso FUN-53 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-53", ConsultarEmisionesRecorrido.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Consulta de emisiones exitosa", {
+            "codigoRecorrido": "REC-0152", "consumoRegistradoL": 55.0, "factorEmisionKgCO2L": 2.6, "fuente": FUENTE,
+            "emisionesKgCO2": 143.0}, None, "FUN-53"),
+        400: ejemplo(400, "El código del recorrido no es válido", None, FORMATO_CODIGO, "FUN-53"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-53", "No tiene permiso para consultar las emisiones del recorrido"),
+        404: ejemplo(404, "Recorrido no encontrado", None, [
+            {"campo": "codigoRecorrido", "detalle": "No existe un recorrido cerrado con el código REC-9999"}],
+            "FUN-53"),
+        409: ejemplo(409, "Las emisiones del recorrido están pendientes", None, [
+            {"campo": "codigoRecorrido",
+             "detalle": "El combustible no tenía factor de emisión vigente en la fecha de cierre"}], "FUN-53"),
+        503: {"description": ConsultarEmisionesRecorrido.MENSAJE_503},
+    },
+)
+def consultar_emisiones_recorrido(
+    codigo: str = CODIGO,
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-53", "No tiene permiso para consultar las emisiones del recorrido")),
+    db: Session = Depends(get_db),
+):
+    datos = ConsultarEmisionesRecorrido(db).ejecutar(codigo)
+    return responder(200, "Consulta de emisiones exitosa", datos, funcionalidad="FUN-53")

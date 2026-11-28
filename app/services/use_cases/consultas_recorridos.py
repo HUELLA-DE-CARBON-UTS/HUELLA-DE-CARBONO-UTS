@@ -185,3 +185,23 @@ class ConsultarConsumoRecorrido:
         return {"codigoRecorrido": codigo, "consumoRegistradoL": resultado.consumo_registrado_l,
                 "consumoEstimadoL": resultado.consumo_estimado_l, "rendimientoLkm": resultado.rendimiento_lkm,
                 "desviacionPct": resultado.desviacion_pct, "factorConsumoLkm": resultado.factor_consumo_lkm}
+
+
+class ConsultarEmisionesRecorrido:
+
+    MENSAJE_503 = "No fue posible consultar las emisiones del recorrido"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, codigo) -> dict:
+        codigo = v.validar_codigo(codigo)
+        with transaccion(self.db, self.MENSAJE_503):
+            _, resultado = _recorrido_cerrado(self.db, codigo)
+            if resultado is None or resultado.estado_emisiones != "completo":
+                raise Conflicto("Las emisiones del recorrido están pendientes", [
+                    {"campo": "codigoRecorrido",
+                     "detalle": "El combustible no tenía factor de emisión vigente en la fecha de cierre"}])
+        return {"codigoRecorrido": codigo, "consumoRegistradoL": resultado.consumo_registrado_l,
+                "factorEmisionKgCO2L": resultado.factor_emision_kgco2l, "fuente": resultado.fuente_emision,
+                "emisionesKgCO2": resultado.emisiones_kgco2}
