@@ -97,6 +97,10 @@ class ConsultarSedes:
                  "estado": api.estado(s.estado)} for s in sedes]
 
 
+def _cantidad(numero: int, singular: str, plural: str) -> str:
+    return f"{numero} {singular if numero == 1 else plural}"
+
+
 class ConsultarRecursosSede:
 
     MENSAJE_503 = "No fue posible consultar los recursos de la sede"
@@ -127,3 +131,37 @@ class ConsultarRecursosSede:
             "usuariosActivos": sum(1 for u in usuarios if u.estado == "activo"),
             "vehiculosActivos": sum(1 for v in vehiculos if es_activo(v)),
         }
+
+
+class InactivarSede:
+
+    MENSAJE_503 = "No fue posible inactivar la sede"
+
+    def __init__(self, db):
+        self.db = db
+        self.sedes = SedeRepositorioSQLAlchemy(db)
+
+    def ejecutar(self, id_sede: str, motivo: str | None, responsable: str) -> dict:
+        id_sede = sede_validador.limpiar(id_sede).upper()
+        motivo = sede_validador.limpiar(motivo)
+        if not motivo:
+            raise DatosNoValidos("Los datos de la inactivación no son válidos", [
+                {"campo": "motivo", "detalle": "El motivo es obligatorio"}])
+        with transaccion(self.db, self.MENSAJE_503):
+            sede = self.sedes.buscar_por_id(id_sede)
+            if sede is None or sede.estado != "activa":
+                raise NoEncontrado("Sede no encontrada", [
+                    {"campo": "idSede", "detalle": f"No existe una sede activa con el identificador {id_sede}"}])
+            usuarios = sum(1 for u in consultar_usuarios_por_sede(self.db, id_sede) if u.estado == "activo")
+            vehiculos = sum(1 for v in vehiculos_de_sede(self.db, id_sede) if es_activo(v))
+            if usuarios or vehiculos:
+                partes = [_cantidad(usuarios, "usuario activo", "usuarios activos") if usuarios else "",
+                          _cantidad(vehiculos, "vehículo activo", "vehículos activos") if vehiculos else ""]
+                raise Conflicto("La sede tiene recursos activos asignados", [
+                    {"campo": "idSede", "detalle": f"La sede {id_sede} tiene {' y '.join(p for p in partes if p)}"}])
+            sede.estado = "inactiva"
+            HistorialRepositorioSQLAlchemy(self.db).registrar("sede", id_sede, "estado", "activa", "inactiva",
+                                                              responsable, motivo)
+            self.sedes.actualizar(sede)
+            self.db.commit()
+        return {"idSede": sede.id_sede, "nombre": sede.nombre, "estado": "inactiva", "motivo": motivo}

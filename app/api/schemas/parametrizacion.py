@@ -26,3 +26,9 @@ class ActualizacionSedeEntrada(BaseModel):
     responsable: str | None = Field(None, description="Nuevo responsable")
 
     model_config = {"json_schema_extra": {"examples": [{"direccion": "Anillo vial occidental, bodega 14"}]}}
+
+
+class InactivacionSedeEntrada(BaseModel):
+    motivo: str | None = Field(None, description="Motivo de la inactivación de la sede")
+
+    model_config = {"json_schema_extra": {"examples": [{"motivo": "Cierre de la operación en el suroccidente"}]}}

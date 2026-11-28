@@ -4,10 +4,10 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
-from app.api.schemas.parametrizacion import ActualizacionSedeEntrada, SedeEntrada
+from app.api.schemas.parametrizacion import ActualizacionSedeEntrada, InactivacionSedeEntrada, SedeEntrada
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.repositories.adapters.sede_repositorio_sqlalchemy import SedeRepositorioSQLAlchemy
-from app.services.use_cases.gestion_sedes import ActualizarSede, ConsultarRecursosSede, ConsultarSedes
+from app.services.use_cases.gestion_sedes import ActualizarSede, ConsultarRecursosSede, ConsultarSedes, InactivarSede
 from app.services.use_cases.registrar_sede import RegistrarSede
 from app.services.mappers import api
 
@@ -150,3 +150,38 @@ def consultar_recursos_sede(
 ):
     datos = ConsultarRecursosSede(db).ejecutar(idSede)
     return responder(200, "Consulta de recursos de la sede exitosa", datos, funcionalidad="FUN-20")
+
+
+@router.patch(
+    "/sedes/{idSede}/estado",
+    summary="HU-18 Inactivar una sede sin usuarios ni vehículos activos",
+    description="Verifica que la sede exista y esté activa y que no tenga usuarios (IC-15) ni vehículos (IC-16) "
+                "activos; si los tiene, indica cuántos. Cambia el estado a «inactiva» y guarda el motivo, la fecha y "
+                "el responsable. Requiere el permiso FUN-18 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-18", InactivarSede.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Sede inactivada correctamente", {
+            "idSede": "SED-04", "nombre": "Cali", "estado": "inactiva",
+            "motivo": "Cierre de la operación en el suroccidente"}, None, "FUN-18"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-18", "No tiene permiso para inactivar sedes"),
+        404: ejemplo(404, "Sede no encontrada", None,
+                     [{"campo": "idSede", "detalle": "No existe una sede activa con el identificador SED-09"}],
+                     "FUN-18"),
+        409: ejemplo(409, "La sede tiene recursos activos asignados", None, [
+            {"campo": "idSede", "detalle": "La sede SED-03 tiene 2 usuarios activos y 5 vehículos activos"}],
+            "FUN-18"),
+        422: ejemplo(422, "Los datos de la inactivación no son válidos", None,
+                     [{"campo": "motivo", "detalle": "El motivo es obligatorio"}], "FUN-18"),
+        503: {"description": InactivarSede.MENSAJE_503},
+    },
+)
+def inactivar_sede(
+    idSede: str = Path(..., description="Identificador de la sede, por ejemplo SED-04"),
+    entrada: InactivacionSedeEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso("FUN-18", "No tiene permiso para inactivar sedes")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or InactivacionSedeEntrada()
+    datos = InactivarSede(db).ejecutar(idSede, entrada.motivo, sesion.documento)
+    return responder(200, "Sede inactivada correctamente", datos, funcionalidad="FUN-18")
