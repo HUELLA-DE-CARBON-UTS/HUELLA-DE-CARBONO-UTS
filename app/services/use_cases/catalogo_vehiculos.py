@@ -4,7 +4,9 @@ from app.domain.entities.catalogo import ElementoCatalogo, Factor
 from app.domain.exceptions.errores import Conflicto, DatosNoValidos, NoEncontrado
 from app.repositories.adapters.catalogo_repositorio_sqlalchemy import TIPOS_VEHICULO, CatalogoRepositorioSQLAlchemy
 from app.services.mappers import api
-from app.services.use_cases.catalogo_comun import factor_del_dia, hoy, plural_estado, reemplazar_factor
+from app.services.contratos.ic16_consultar_vehiculos_por_criterio import placas_activas_con
+from app.services.use_cases.catalogo_comun import (
+    factor_del_dia, hoy, inactivar, motivo_obligatorio, plural_estado, reemplazar_factor, vehiculos_activos)
 from app.services.use_cases.transaccion import transaccion
 from app.services.validators import catalogo_validador as v
 
@@ -136,3 +138,27 @@ class ConsultarHistoricoConsumo:
                      "vigenteHasta": f.vigente_hasta.isoformat() if f.vigente_hasta else None,
                      "responsable": f.responsable, "vigente": f.vigente_hasta is None}
                     for f in self.repositorio.factores(id_tipo)]
+
+
+class InactivarTipoVehiculo:
+
+    MENSAJE_503 = "No fue posible inactivar el tipo de vehículo"
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repositorio = CatalogoRepositorioSQLAlchemy(db, TIPOS_VEHICULO)
+
+    def ejecutar(self, id_tipo: str, motivo: str | None, responsable: str) -> dict:
+        id_tipo = (id_tipo or "").strip().upper()
+        motivo = motivo_obligatorio(motivo)
+        with transaccion(self.db, self.MENSAJE_503):
+            tipo = self.repositorio.buscar(id_tipo)
+            if tipo is None or tipo.estado != "activo":
+                raise _no_encontrado(id_tipo, True)
+            activos = len(placas_activas_con(self.db, id_tipo=id_tipo))
+            if activos:
+                raise Conflicto("El tipo tiene vehículos activos asociados", [
+                    {"campo": "idTipo", "detalle": f"El tipo {id_tipo} tiene {vehiculos_activos(activos)}"}])
+            inactivar(self.repositorio, "tipo_vehiculo", id_tipo, motivo, responsable)
+            self.db.commit()
+        return {"idTipo": id_tipo, "nombre": tipo.nombre, "estado": "inactivo", "motivo": motivo}
