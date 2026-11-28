@@ -9,7 +9,7 @@ from app.api.schemas.recorrido import (
     CancelacionEntrada, CierreEntrada, CorreccionCierreEntrada, RecorridoEntrada, ReprogramacionEntrada)
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.consultas_recorridos import (
-    ConsultarCalculosPendientes, ConsultarConsumoRecorrido, ConsultarEmisionesRecorrido,
+    ConsultarCalculosPendientes, ConsultarConsumoRecorrido, ConsultarEmisionesPendientes, ConsultarEmisionesRecorrido,
     ConsultarHistorialRecorridos, ConsultarPendientesCierre, ConsultarRecorrido, ConsultarRecorridosVehiculo)
 from app.services.use_cases.gestion_recorridos import (
     CancelarRecorrido, CerrarRecorrido, CorregirCierre, ProgramarRecorrido, ReprogramarRecorrido)
@@ -160,6 +160,41 @@ def consultar_calculos_pendientes(
 ):
     datos = ConsultarCalculosPendientes(db).ejecutar(fechaInicial, fechaFinal, placa)
     return responder(200, "Consulta de recorridos con cálculos pendientes exitosa", datos, funcionalidad="FUN-45")
+
+
+@router.get(
+    "/emisiones-pendientes",
+    tags=EMISIONES,
+    summary="HU-55 Consultar los recorridos cerrados sin emisiones calculadas y su causa",
+    description="Retorna los recorridos «cerrados» con las emisiones pendientes, con su combustible y la causa, "
+                "ordenados por fecha de cierre (IC-19). Filtros opcionales por rango de fechas o placa. Requiere el "
+                "permiso FUN-55 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-55", ConsultarEmisionesPendientes.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Consulta de emisiones pendientes exitosa", [
+            {"codigoRecorrido": "REC-0163", "placa": "GNV-318", "fechaCierre": "2026-11-21",
+             "combustible": "Gas natural vehicular",
+             "causa": "Combustible sin factor de emisión vigente en la fecha del recorrido"}], None, "FUN-55"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-55", "No tiene permiso para consultar las emisiones pendientes"),
+        404: ejemplo(404, "Sin recorridos con emisiones pendientes", None, [
+            {"campo": "fechaInicial",
+             "detalle": "Todos los recorridos cerrados del rango tienen emisiones calculadas"}], "FUN-55"),
+        422: ejemplo(422, "Los parámetros de consulta no son válidos", None,
+                     [{"campo": "placa", "detalle": "La placa debe tener el formato AAA-000"}], "FUN-55"),
+        503: {"description": ConsultarEmisionesPendientes.MENSAJE_503},
+    },
+)
+def consultar_emisiones_pendientes(
+    fechaInicial: str | None = Query(None, description="Fecha inicial (AAAA-MM-DD)"),
+    fechaFinal: str | None = Query(None, description="Fecha final (AAAA-MM-DD)"),
+    placa: str | None = Query(None, description="Placa del vehículo (AAA-000)"),
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-55", "No tiene permiso para consultar las emisiones pendientes")),
+    db: Session = Depends(get_db),
+):
+    datos = ConsultarEmisionesPendientes(db).ejecutar(fechaInicial, fechaFinal, placa)
+    return responder(200, "Consulta de emisiones pendientes exitosa", datos, funcionalidad="FUN-55")
 
 
 @router.get(
