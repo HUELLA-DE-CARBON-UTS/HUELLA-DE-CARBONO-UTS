@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
-from app.api.schemas.catalogo import CombustibleEntrada, FactorConsumoEntrada, FactorEmisionEntrada, TipoVehiculoEntrada
+from app.api.schemas.catalogo import (
+    CombustibleEntrada, FactorConsumoEntrada, FactorEmisionEntrada, InactivacionEntrada, TipoVehiculoEntrada)
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.catalogo_combustibles import (
     ActualizarFactorEmision, ConsultarCombustibles, ConsultarHistoricoEmision, RegistrarCombustible)
 from app.services.use_cases.catalogo_vehiculos import (
-    ActualizarFactorConsumo, ConsultarHistoricoConsumo, ConsultarTiposVehiculo, RegistrarTipoVehiculo)
+    ActualizarFactorConsumo, ConsultarHistoricoConsumo, ConsultarTiposVehiculo, InactivarTipoVehiculo,
+    RegistrarTipoVehiculo)
 
 router = APIRouter(prefix="/api/v1/catalogos", tags=["MOD-03 Parametrización"])
 
@@ -278,3 +280,38 @@ def consultar_historico_emision(
 ):
     datos = ConsultarHistoricoEmision(db).ejecutar(idCombustible)
     return responder(200, "Consulta del histórico de factores exitosa", datos, funcionalidad="FUN-29")
+
+
+@router.patch(
+    "/tipos-vehiculo/{idTipo}/estado",
+    summary="HU-25 Inactivar un tipo de vehículo que no tiene vehículos activos asociados",
+    description="Verifica que el tipo exista y esté activo y que ningún vehículo activo lo use (IC-16); si los hay, "
+                "indica cuántos. Cambia el estado a «inactivo», conserva sus factores históricos y guarda el motivo, "
+                "la fecha y el responsable. Requiere el permiso FUN-25 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-25", InactivarTipoVehiculo.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Tipo de vehículo inactivado correctamente", {
+            "idTipo": "TV-02", "nombre": "Volqueta", "estado": "inactivo",
+            "motivo": "La empresa dejó de prestar servicio de carga a granel"}, None, "FUN-25"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-25", "No tiene permiso para inactivar tipos de vehículo"),
+        404: ejemplo(404, "Tipo de vehículo no encontrado", None,
+                     [{"campo": "idTipo", "detalle": "No existe un tipo activo con el identificador TV-09"}],
+                     "FUN-25"),
+        409: ejemplo(409, "El tipo tiene vehículos activos asociados", None,
+                     [{"campo": "idTipo", "detalle": "El tipo TV-03 tiene 7 vehículos activos"}], "FUN-25"),
+        422: ejemplo(422, "Los datos de la inactivación no son válidos", None,
+                     [{"campo": "motivo", "detalle": "El motivo es obligatorio"}], "FUN-25"),
+        503: {"description": InactivarTipoVehiculo.MENSAJE_503},
+    },
+)
+def inactivar_tipo_vehiculo(
+    idTipo: str = Path(..., description="Identificador del tipo de vehículo, por ejemplo TV-02"),
+    entrada: InactivacionEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-25", "No tiene permiso para inactivar tipos de vehículo")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or InactivacionEntrada()
+    datos = InactivarTipoVehiculo(db).ejecutar(idTipo, entrada.motivo, sesion.documento)
+    return responder(200, "Tipo de vehículo inactivado correctamente", datos, funcionalidad="FUN-25")

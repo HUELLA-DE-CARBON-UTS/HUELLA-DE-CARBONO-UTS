@@ -17,3 +17,16 @@ def vehiculos_de_sede(db: Session, id_sede: str) -> list[Vehiculo]:
 
 def es_activo(vehiculo: Vehiculo) -> bool:
     return vehiculo.estado != "fuera_de_servicio"
+
+
+def placas_activas_con(db: Session, id_tipo: str | None = None, id_combustible: str | None = None) -> list[str]:
+    repositorio = VehiculoRepositorioSQLAlchemy(db)
+    placas = []
+    for vehiculo in repositorio.listar():
+        ficha = repositorio.ficha_abierta(vehiculo.placa)
+        if not es_activo(vehiculo) or ficha is None:
+            continue
+        if id_tipo not in (None, ficha.id_tipo) or id_combustible not in (None, ficha.id_combustible):
+            continue
+        placas.append(vehiculo.placa)
+    return placas

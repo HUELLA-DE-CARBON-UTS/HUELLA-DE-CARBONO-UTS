@@ -50,3 +50,9 @@ class FactorEmisionEntrada(BaseModel):
         "fechaInicio": "2027-01-01",
         "fuente": "Fuente oficial consultada por API-EXT-03 (valor ilustrativo)",
     }]}}
+
+
+class InactivacionEntrada(BaseModel):
+    motivo: str | None = Field(None, description="Motivo de la inactivación")
+
+    model_config = {"json_schema_extra": {"examples": [{"motivo": "La empresa dejó de prestar ese servicio"}]}}

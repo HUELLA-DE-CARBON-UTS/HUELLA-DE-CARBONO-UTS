@@ -90,3 +90,7 @@ class CatalogoRepositorioSQLAlchemy:
             datos["fuente"] = factor.fuente or ""
         self.sesion.add(self.c.modelo_factor(**datos))
         self.sesion.flush()
+
+    def cambiar_estado(self, identificador: str, estado: str) -> None:
+        self.sesion.get(self.c.modelo, identificador).estado = estado
+        self.sesion.flush()
