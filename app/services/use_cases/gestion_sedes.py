@@ -1,13 +1,19 @@
+import re
 import unicodedata
 
-from app.domain.exceptions.errores import Conflicto, DatosNoValidos, NoEncontrado
+from app.domain.exceptions.errores import Conflicto, DatosNoValidos, NoEncontrado, SolicitudIncorrecta
 from app.repositories.adapters.historial_repositorio_sqlalchemy import HistorialRepositorioSQLAlchemy
 from app.repositories.adapters.sede_repositorio_sqlalchemy import SedeRepositorioSQLAlchemy
+from app.services.contratos.ic11_consultar_sede import consultar_sede
+from app.services.contratos.ic15_consultar_usuarios_por_sede import consultar_usuarios_por_sede
+from app.services.contratos.ic16_consultar_vehiculos_por_criterio import es_activo, vehiculos_de_sede
 from app.services.mappers import api
 from app.services.use_cases.transaccion import transaccion
 from app.services.validators import sede_validador
+from app.services.validators.vehiculo_validador import estado_api
 
 ESTADOS_SEDE = ("activa", "inactiva")
+FORMATO_ID_SEDE = re.compile(r"^SED-\d+$", re.IGNORECASE)
 
 
 def _orden(texto: str) -> str:
@@ -89,3 +95,35 @@ class ConsultarSedes:
         sedes = sorted(sedes, key=lambda s: (_orden(s.ciudad), _orden(s.nombre)))
         return [{"idSede": s.id_sede, "nombre": s.nombre, "ciudad": s.ciudad, "responsable": s.responsable,
                  "estado": api.estado(s.estado)} for s in sedes]
+
+
+class ConsultarRecursosSede:
+
+    MENSAJE_503 = "No fue posible consultar los recursos de la sede"
+
+    def __init__(self, db):
+        self.db = db
+
+    def ejecutar(self, referencia: str) -> dict:
+        referencia = sede_validador.limpiar(referencia)
+        if not referencia or (any(c.isdigit() for c in referencia) and not FORMATO_ID_SEDE.match(referencia)):
+            raise SolicitudIncorrecta("El identificador de la sede no es válido", [
+                {"campo": "idSede", "detalle": "Debe tener el formato SED-XX"}])
+        with transaccion(self.db, self.MENSAJE_503):
+            info = consultar_sede(self.db, referencia)
+            if not info["existe"]:
+                raise NoEncontrado("Sede no encontrada", [
+                    {"campo": "idSede", "detalle": f"No existe una sede con el identificador {referencia.upper()}"}])
+            if info.get("ambigua"):
+                raise DatosNoValidos("La sede no es válida", [{
+                    "campo": "idSede",
+                    "detalle": f"Hay varias sedes llamadas {referencia}; indique su identificador (SED-XX)"}])
+            usuarios = consultar_usuarios_por_sede(self.db, info["idSede"])
+            vehiculos = vehiculos_de_sede(self.db, info["idSede"])
+        return {
+            "idSede": info["idSede"], "nombre": info["nombre"],
+            "usuarios": [{"documento": u.documento, "estado": u.estado} for u in usuarios],
+            "vehiculos": [{"placa": v.placa, "estado": estado_api(v.estado)} for v in vehiculos],
+            "usuariosActivos": sum(1 for u in usuarios if u.estado == "activo"),
+            "vehiculosActivos": sum(1 for v in vehiculos if es_activo(v)),
+        }
