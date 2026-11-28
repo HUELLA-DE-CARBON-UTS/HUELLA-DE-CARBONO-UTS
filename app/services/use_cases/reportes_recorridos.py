@@ -50,3 +50,35 @@ class ConsultarDesviaciones:
             raise NoEncontrado("Sin recorridos por encima del umbral", [
                 {"campo": "umbral", "detalle": f"Ningún recorrido supera el {umbral:g} %"}])
         return sorted(filas, key=lambda f: f["desviacionPct"], reverse=True)
+
+
+class ConsultarEmisionesPorVehiculo:
+
+    MENSAJE_503 = "No fue posible consultar las emisiones por vehículo"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, fecha_inicial, fecha_final, sede=None) -> list[dict]:
+        inicio, fin = v.rango_obligatorio(fecha_inicial, fecha_final)
+        sede = limpiar(sede)
+        with transaccion(self.db, self.MENSAJE_503):
+            totales: dict[str, dict] = {}
+            for r in consultar_datos_recorridos(self.db, inicio, fin, sede=sede or None):
+                resultado = consultar_resultado_recorrido(self.db, r.codigo)
+                if resultado is None or resultado.estado_emisiones != "completo":
+                    continue
+                total = totales.setdefault(r.placa, {"placa": r.placa, "recorridos": 0, "distanciaKm": 0.0,
+                                                     "emisionesKgCO2": 0.0})
+                total["recorridos"] += 1
+                total["distanciaKm"] += resultado.distancia_km
+                total["emisionesKgCO2"] += resultado.emisiones_kgco2
+        if not totales:
+            raise NoEncontrado("Sin recorridos en el periodo", [
+                {"campo": "fechaInicial", "detalle": "No hay recorridos cerrados con emisiones en el rango"}])
+        filas = []
+        for total in totales.values():
+            distancia, emisiones = round(total["distanciaKm"], 2), round(total["emisionesKgCO2"], 2)
+            filas.append({**total, "distanciaKm": distancia, "emisionesKgCO2": emisiones,
+                          "emisionesPorKm": round(emisiones / distancia, 4)})
+        return sorted(filas, key=lambda f: f["emisionesKgCO2"], reverse=True)
