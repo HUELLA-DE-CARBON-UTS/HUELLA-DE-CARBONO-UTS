@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from app.domain.exceptions.errores import NoEncontrado
 from app.services.contratos.ic09_consultar_recorridos_cerrados import consultar_recorridos_cerrados
 from app.services.contratos.ic10_consultar_resultados_por_recorridos import consultar_resultados_por_recorridos
 from app.services.use_cases.transaccion import transaccion
@@ -56,6 +57,36 @@ def indicadores_emisiones(filas: list[tuple]) -> dict:
     }
 
 
+def _agrupar(filas: list[tuple], clave: str) -> dict[str, list[tuple]]:
+    grupos: dict[str, list[tuple]] = {}
+    for recorrido, resultado in filas:
+        grupos.setdefault(recorrido[clave], []).append((recorrido, resultado))
+    return grupos
+
+
+def _resumen_grupo(filas: list[tuple]) -> dict:
+    distancia = sum(resultado.distancia_km for _, resultado in filas)
+    consumo = sum(resultado.consumo_registrado_l for _, resultado in filas)
+    calculados = _con_consumo(filas)
+    return {
+        "recorridos": len(filas), "distanciaKm": round(distancia, 2), "consumoRegistradoL": round(consumo, 2),
+        "eficienciaLkm": _division(consumo, distancia, 4),
+        "desviacionPct": _desviacion(sum(r.consumo_registrado_l for r in calculados),
+                                     sum(r.consumo_estimado_l for r in calculados)),
+        "emisionesKgCO2": round(sum(r.emisiones_kgco2 for r in _con_emisiones(filas)), 2),
+    }
+
+
+def indicadores_por_vehiculo(filas: list[tuple]) -> list[dict]:
+    vehiculos = [{"placa": placa, **_resumen_grupo(grupo)} for placa, grupo in _agrupar(filas, "placa").items()]
+    return sorted(vehiculos, key=lambda v: (-v["consumoRegistradoL"], v["placa"]))
+
+
+def _sin_recorridos(periodo: Periodo, detalle: str) -> NoEncontrado:
+    return NoEncontrado("Sin recorridos en el periodo", [
+        {"campo": "periodo", "detalle": f"{detalle} entre {periodo.desde.isoformat()} y {periodo.hasta.isoformat()}"}])
+
+
 class CalcularIndicadoresConsumo:
 
     MENSAJE_503 = "No fue posible calcular los indicadores de consumo"
@@ -88,3 +119,20 @@ class CalcularIndicadoresEmisiones:
         mensaje = "Indicadores de emisiones calculados" if indicadores["numeroRecorridos"] else \
             "Sin recorridos en el periodo"
         return mensaje, {"periodo": periodo.con_horas(), **indicadores}
+
+
+class CalcularIndicadoresVehiculos:
+
+    MENSAJE_503 = "No fue posible calcular los indicadores por vehículo"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, tipo_periodo, fecha_referencia, sede=None) -> dict:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia)
+        sede = limpiar(sede) or None
+        with transaccion(self.db, self.MENSAJE_503):
+            vehiculos = indicadores_por_vehiculo(filas_periodo(self.db, periodo, sede=sede))
+        if not vehiculos:
+            raise _sin_recorridos(periodo, "Ningún vehículo tiene recorridos cerrados")
+        return {"periodo": periodo.con_horas(), "vehiculos": vehiculos}

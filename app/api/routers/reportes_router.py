@@ -5,7 +5,8 @@ from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
-from app.services.use_cases.indicadores import CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones
+from app.services.use_cases.indicadores import (
+    CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresVehiculos)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -172,3 +173,39 @@ def calcular_indicadores_emisiones(
 ):
     mensaje, datos = CalcularIndicadoresEmisiones(db).ejecutar(tipoPeriodo, fechaReferencia, placa, sede)
     return responder(200, mensaje, datos, funcionalidad="FUN-57")
+
+
+@router.get(
+    "/indicadores/vehiculos",
+    tags=INDICADORES,
+    summary="HU-58 Calcular los indicadores de cada vehículo en un periodo",
+    description="Agrupa por placa los recorridos «cerrados» del periodo (IC-09 e IC-10) y calcula para cada vehículo "
+                "los recorridos, la distancia, el consumo registrado, la eficiencia en L/km, la desviación frente al "
+                "consumo estimado y las emisiones. Excluye los vehículos sin recorridos. Filtro opcional por sede. "
+                "Requiere el permiso FUN-58 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-58", CalcularIndicadoresVehiculos.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Indicadores por vehículo calculados", {"periodo": SEMANA, "vehiculos": [
+            {"placa": "TTK-482", "recorridos": 1, "distanciaKm": 400, "consumoRegistradoL": 55.0,
+             "eficienciaLkm": 0.1375, "desviacionPct": 10.0, "emisionesKgCO2": 143.0},
+            {"placa": "WFN-731", "recorridos": 1, "distanciaKm": 250, "consumoRegistradoL": 30.0,
+             "eficienciaLkm": 0.12, "desviacionPct": -4.0, "emisionesKgCO2": 78.0}]}, None, "FUN-58"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-58", "No tiene permiso para calcular los indicadores por vehículo"),
+        404: ejemplo(404, "Sin recorridos en el periodo", None, [{
+            "campo": "periodo", "detalle": "Ningún vehículo tiene recorridos cerrados entre 2026-12-21 y 2026-12-27"}],
+            "FUN-58"),
+        422: _periodo_no_valido("FUN-58"),
+        503: {"description": CalcularIndicadoresVehiculos.MENSAJE_503},
+    },
+)
+def calcular_indicadores_vehiculos(
+    tipoPeriodo: str | None = TIPO_PERIODO,
+    fechaReferencia: str | None = FECHA_REFERENCIA,
+    sede: str | None = Query(None, description="Nombre o identificador (SED-XX) de la sede"),
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-58", "No tiene permiso para calcular los indicadores por vehículo")),
+    db: Session = Depends(get_db),
+):
+    datos = CalcularIndicadoresVehiculos(db).ejecutar(tipoPeriodo, fechaReferencia, sede)
+    return responder(200, "Indicadores por vehículo calculados", datos, funcionalidad="FUN-58")
