@@ -1,0 +1,58 @@
+from sqlalchemy.orm import Session
+
+from app.services.contratos.ic09_consultar_recorridos_cerrados import consultar_recorridos_cerrados
+from app.services.contratos.ic10_consultar_resultados_por_recorridos import consultar_resultados_por_recorridos
+from app.services.use_cases.transaccion import transaccion
+from app.services.validators.catalogo_validador import limpiar
+from app.services.validators.periodo_validador import Periodo, validar_periodo, validar_placa
+
+
+def _division(numerador: float, denominador: float, decimales: int) -> float:
+    return round(numerador / denominador, decimales) if denominador else 0
+
+
+def _desviacion(registrado: float, estimado: float) -> float | None:
+    return round((registrado - estimado) / estimado * 100, 2) if estimado else None
+
+
+def filas_periodo(db: Session, periodo: Periodo, placa: str | None = None, sede: str | None = None) -> list[tuple]:
+    recorridos = consultar_recorridos_cerrados(db, periodo.desde, periodo.hasta, placa=placa, sede=sede)
+    resultados = consultar_resultados_por_recorridos(db, [r["codigoRecorrido"] for r in recorridos])
+    return [(r, resultados[r["codigoRecorrido"]]) for r in recorridos if r["codigoRecorrido"] in resultados]
+
+
+def _con_consumo(filas: list[tuple]) -> list:
+    return [resultado for _, resultado in filas if resultado.estado_consumo == "completo"]
+
+
+def indicadores_consumo(filas: list[tuple]) -> dict:
+    numero = len(filas)
+    distancia = sum(resultado.distancia_km for _, resultado in filas)
+    registrado = sum(resultado.consumo_registrado_l for _, resultado in filas)
+    calculados = _con_consumo(filas)
+    estimado = sum(resultado.consumo_estimado_l for resultado in calculados)
+    registrado_calculado = sum(resultado.consumo_registrado_l for resultado in calculados)
+    return {
+        "numeroRecorridos": numero, "distanciaTotalKm": round(distancia, 2),
+        "consumoTotalRegistradoL": round(registrado, 2), "consumoTotalEstimadoL": round(estimado, 2),
+        "consumoPromedioPorRecorridoL": _division(registrado, numero, 2),
+        "eficienciaLkm": _division(registrado, distancia, 4),
+        "desviacionPct": _desviacion(registrado_calculado, estimado) or 0,
+    }
+
+
+class CalcularIndicadoresConsumo:
+
+    MENSAJE_503 = "No fue posible calcular los indicadores de consumo"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, tipo_periodo, fecha_referencia, placa=None, sede=None) -> tuple[str, dict]:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia)
+        placa, sede = validar_placa(placa), limpiar(sede) or None
+        with transaccion(self.db, self.MENSAJE_503):
+            indicadores = indicadores_consumo(filas_periodo(self.db, periodo, placa, sede))
+        mensaje = "Indicadores de consumo calculados" if indicadores["numeroRecorridos"] else \
+            "Sin recorridos en el periodo"
+        return mensaje, {"periodo": periodo.con_horas(), **indicadores}
