@@ -10,7 +10,7 @@ from app.services.use_cases.indicadores import (
     CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
     CompararPeriodos)
 from app.services.use_cases.reportes_generados import (
-    GenerarRankingEficiencia, GenerarReporteConsolidado, GenerarReporteEmisionesSede)
+    ConsultarReportes, GenerarRankingEficiencia, GenerarReporteConsolidado, GenerarReporteEmisionesSede)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -396,3 +396,38 @@ def generar_reporte_emisiones_sede(
     datos = GenerarReporteEmisionesSede(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia,
                                                      sesion.documento)
     return responder(201, "Reporte de emisiones por sede generado", datos, funcionalidad="FUN-63")
+
+
+@router.get(
+    "",
+    tags=INDICADORES,
+    summary="HU-64 Consultar los reportes generados por fechas o tipo",
+    description="Busca los reportes generados en el rango de fechas, con filtros opcionales por tipo («consolidado», "
+                "«ranking de eficiencia» o «emisiones por sede») y por el usuario que los generó, del más reciente al "
+                "más antiguo. Requiere el permiso FUN-64 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-64", ConsultarReportes.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Consulta de reportes exitosa", [
+            {"idReporte": "RPT-0033", "tipo": "emisiones por sede", "periodo": "2026-11-16 a 2026-11-22",
+             "fechaGeneracion": "2026-11-23T08:20:00-05:00", "usuario": "91234567"},
+            {"idReporte": "RPT-0031", "tipo": "consolidado", "periodo": "2026-11-16 a 2026-11-22",
+             "fechaGeneracion": "2026-11-23T08:05:00-05:00", "usuario": "91234567"}], None, "FUN-64"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-64", "No tiene permiso para consultar los reportes"),
+        404: ejemplo(404, "Sin reportes en el periodo", None, [
+            {"campo": "fechaInicial", "detalle": "No hay reportes generados entre 2026-10-01 y 2026-10-31"}],
+            "FUN-64"),
+        422: ejemplo(422, "El rango de fechas no es válido", None, RANGO, "FUN-64"),
+        503: {"description": ConsultarReportes.MENSAJE_503},
+    },
+)
+def consultar_reportes(
+    fechaInicial: str | None = Query(None, description="Fecha inicial (AAAA-MM-DD)"),
+    fechaFinal: str | None = Query(None, description="Fecha final (AAAA-MM-DD)"),
+    tipo: str | None = Query(None, description='"consolidado", "ranking de eficiencia" o "emisiones por sede"'),
+    usuario: str | None = Query(None, description="Documento del usuario que generó el reporte"),
+    _sesion: SesionUsuario = Depends(requiere_permiso("FUN-64", "No tiene permiso para consultar los reportes")),
+    db: Session = Depends(get_db),
+):
+    datos = ConsultarReportes(db).ejecutar(fechaInicial, fechaFinal, tipo, usuario)
+    return responder(200, "Consulta de reportes exitosa", datos, funcionalidad="FUN-64")

@@ -10,10 +10,12 @@ from app.services.use_cases.indicadores import (
 from app.services.use_cases.transaccion import transaccion
 from app.services.validators.catalogo_validador import limpiar, numero
 from app.services.validators.periodo_validador import Periodo, validar_periodo, validar_placa
+from app.services.validators.recorrido_validador import rango_obligatorio
 
 CONSOLIDADO = "consolidado"
 RANKING = "ranking de eficiencia"
 EMISIONES_SEDE = "emisiones por sede"
+TIPOS_REPORTE = (CONSOLIDADO, RANKING, EMISIONES_SEDE)
 MENSAJE_DATOS = "Los datos del reporte no son válidos"
 
 
@@ -124,3 +126,28 @@ class GenerarReporteEmisionesSede:
             reporte = registrar_reporte(self.db, EMISIONES_SEDE, periodo, {}, contenido, usuario)
             self.db.commit()
         return {"idReporte": reporte.id_reporte, **contenido}
+
+
+class ConsultarReportes:
+
+    MENSAJE_503 = "No fue posible consultar los reportes generados"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, fecha_inicial, fecha_final, tipo=None, usuario=None) -> list[dict]:
+        inicio, fin = rango_obligatorio(fecha_inicial, fecha_final)
+        tipo, usuario = limpiar(tipo).lower() or None, limpiar(usuario) or None
+        if tipo and tipo not in TIPOS_REPORTE:
+            raise DatosNoValidos("Los parámetros de consulta no son válidos", [{
+                "campo": "tipo",
+                "detalle": 'El tipo debe ser "consolidado", "ranking de eficiencia" o "emisiones por sede"'}])
+        with transaccion(self.db, self.MENSAJE_503):
+            reportes = ReporteRepositorioSQLAlchemy(self.db).listar(inicio, fin, tipo, usuario)
+        if not reportes:
+            raise NoEncontrado("Sin reportes en el periodo", [{
+                "campo": "fechaInicial",
+                "detalle": f"No hay reportes generados entre {inicio.isoformat()} y {fin.isoformat()}"}])
+        reportes.sort(key=lambda r: (r.fecha_generacion, r.id_reporte), reverse=True)
+        return [{"idReporte": r.id_reporte, "tipo": r.tipo, "periodo": r.periodo(),
+                 "fechaGeneracion": r.fecha_generacion.isoformat(), "usuario": r.usuario} for r in reportes]

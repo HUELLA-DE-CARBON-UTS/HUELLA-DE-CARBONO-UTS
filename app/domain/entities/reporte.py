@@ -14,3 +14,6 @@ class Reporte:
     usuario: str
     filtros: dict = field(default_factory=dict)
     contenido: dict = field(default_factory=dict)
+
+    def periodo(self) -> str:
+        return f"{self.desde.isoformat()} a {self.hasta.isoformat()}"
