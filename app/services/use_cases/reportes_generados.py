@@ -5,13 +5,15 @@ from app.domain.exceptions.errores import DatosNoValidos, NoEncontrado
 from app.domain.value_objects.fecha import ahora
 from app.repositories.adapters.reporte_repositorio_sqlalchemy import ReporteRepositorioSQLAlchemy
 from app.services.use_cases.indicadores import (
-    filas_periodo, indicadores_consumo, indicadores_emisiones, indicadores_por_vehiculo)
+    filas_periodo, indicadores_consumo, indicadores_emisiones, indicadores_por_sede, indicadores_por_vehiculo,
+    participaciones)
 from app.services.use_cases.transaccion import transaccion
 from app.services.validators.catalogo_validador import limpiar, numero
 from app.services.validators.periodo_validador import Periodo, validar_periodo, validar_placa
 
 CONSOLIDADO = "consolidado"
 RANKING = "ranking de eficiencia"
+EMISIONES_SEDE = "emisiones por sede"
 MENSAJE_DATOS = "Los datos del reporte no son válidos"
 
 
@@ -91,5 +93,34 @@ class GenerarRankingEficiencia:
             filtros = {"sede": sede} if sede else {}
             reporte = registrar_reporte(self.db, RANKING, periodo, {**filtros, "minimoRecorridos": minimo},
                                         contenido, usuario)
+            self.db.commit()
+        return {"idReporte": reporte.id_reporte, **contenido}
+
+
+class GenerarReporteEmisionesSede:
+
+    MENSAJE_503 = "No fue posible generar el reporte de emisiones por sede"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, tipo_periodo, fecha_referencia, usuario: str) -> dict:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia, MENSAJE_DATOS)
+        with transaccion(self.db, self.MENSAJE_503):
+            sedes = [s for s in indicadores_por_sede(filas_periodo(self.db, periodo)) if s["emisionesKgCO2"] > 0]
+            if not sedes:
+                raise NoEncontrado("Sin recorridos en el periodo", [{
+                    "campo": "periodo",
+                    "detalle": f"No hay recorridos cerrados con emisiones entre {periodo.desde.isoformat()} y "
+                               f"{periodo.hasta.isoformat()}"}])
+            sedes.sort(key=lambda s: (-s["emisionesKgCO2"], s["sede"]))
+            porcentajes = participaciones([s["emisionesKgCO2"] for s in sedes])
+            contenido = {
+                "periodo": periodo.en_fechas(),
+                "sedes": [{"sede": s["sede"], "emisionesKgCO2": s["emisionesKgCO2"], "participacionPct": p}
+                          for s, p in zip(sedes, porcentajes)],
+                "emisionesTotalesKgCO2": round(sum(s["emisionesKgCO2"] for s in sedes), 2),
+            }
+            reporte = registrar_reporte(self.db, EMISIONES_SEDE, periodo, {}, contenido, usuario)
             self.db.commit()
         return {"idReporte": reporte.id_reporte, **contenido}
