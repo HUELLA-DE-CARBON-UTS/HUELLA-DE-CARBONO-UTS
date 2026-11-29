@@ -5,12 +5,19 @@ from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
+from app.services.use_cases.indicadores import CalcularIndicadoresConsumo
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
 
 SIN_SESION = {401: {"description": "No hay una sesión vigente"}}
 RANGO = [{"campo": "fechaInicial", "detalle": "La fecha inicial no puede ser posterior a la fecha final"}]
+INDICADORES = ["MOD-07 Indicadores y Reportes"]
+TIPO_PERIODO = Query(None, description='"semanal" o "mensual"')
+FECHA_REFERENCIA = Query(None, description="Fecha que pertenece al periodo (AAAA-MM-DD)")
+PERIODO_NO_VALIDO = [{"campo": "tipoPeriodo", "detalle": 'Debe ser "semanal" o "mensual"'}]
+SEMANA = {"tipo": "semanal", "desde": "2026-11-16T00:00", "hasta": "2026-11-22T23:59"}
+VACIA = {"tipo": "semanal", "desde": "2026-12-21T00:00", "hasta": "2026-12-27T23:59"}
 
 
 def _sin_permiso(funcionalidad: str, mensaje: str) -> dict:
@@ -81,3 +88,51 @@ def consultar_emisiones_por_vehiculo(
 ):
     datos = ConsultarEmisionesPorVehiculo(db).ejecutar(fechaInicial, fechaFinal, sede)
     return responder(200, "Consulta de emisiones por vehículo exitosa", datos, funcionalidad="FUN-54")
+
+
+def _periodo_no_valido(funcionalidad: str) -> dict:
+    return ejemplo(422, "El tipo de periodo no es válido", None, PERIODO_NO_VALIDO, funcionalidad)
+
+
+def _con_ejemplos(*ejemplos: tuple[str, dict]) -> dict:
+    return {"description": ejemplos[0][0], "content": {"application/json": {"examples": {
+        nombre: {"summary": nombre, "value": e["content"]["application/json"]["example"]} for nombre, e in ejemplos}}}}
+
+
+@router.get(
+    "/indicadores/consumo",
+    tags=INDICADORES,
+    summary="HU-56 Calcular los indicadores de consumo de una semana o un mes",
+    description="Toma la semana (lunes a domingo) o el mes calendario que contiene la fecha de referencia y calcula, "
+                "con los recorridos «cerrados» del periodo (IC-09 e IC-10), el número de recorridos, la distancia, el "
+                "consumo registrado y estimado, el consumo promedio por recorrido, la eficiencia en L/km y la "
+                "desviación. Sin recorridos, los indicadores quedan en 0. Filtros opcionales por placa o sede. "
+                "Requiere el permiso FUN-56 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-56", CalcularIndicadoresConsumo.MENSAJE_503),
+    responses={
+        200: _con_ejemplos(
+            ("Indicadores de consumo calculados", ejemplo(200, "Indicadores de consumo calculados", {
+                "periodo": SEMANA, "numeroRecorridos": 3, "distanciaTotalKm": 830, "consumoTotalRegistradoL": 102.6,
+                "consumoTotalEstimadoL": 98.35, "consumoPromedioPorRecorridoL": 34.2, "eficienciaLkm": 0.1236,
+                "desviacionPct": 4.32}, None, "FUN-56")),
+            ("Sin recorridos en el periodo", ejemplo(200, "Sin recorridos en el periodo", {
+                "periodo": VACIA, "numeroRecorridos": 0, "distanciaTotalKm": 0, "consumoTotalRegistradoL": 0,
+                "consumoTotalEstimadoL": 0, "consumoPromedioPorRecorridoL": 0, "eficienciaLkm": 0,
+                "desviacionPct": 0}, None, "FUN-56"))),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-56", "No tiene permiso para calcular los indicadores de consumo"),
+        422: _periodo_no_valido("FUN-56"),
+        503: {"description": CalcularIndicadoresConsumo.MENSAJE_503},
+    },
+)
+def calcular_indicadores_consumo(
+    tipoPeriodo: str | None = TIPO_PERIODO,
+    fechaReferencia: str | None = FECHA_REFERENCIA,
+    placa: str | None = Query(None, description="Placa del vehículo (AAA-000)"),
+    sede: str | None = Query(None, description="Nombre o identificador (SED-XX) de la sede"),
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-56", "No tiene permiso para calcular los indicadores de consumo")),
+    db: Session = Depends(get_db),
+):
+    mensaje, datos = CalcularIndicadoresConsumo(db).ejecutar(tipoPeriodo, fechaReferencia, placa, sede)
+    return responder(200, mensaje, datos, funcionalidad="FUN-56")
