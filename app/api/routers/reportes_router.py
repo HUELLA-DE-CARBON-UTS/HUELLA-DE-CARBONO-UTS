@@ -1,13 +1,15 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
+from app.api.schemas.reporte import ReporteConsolidadoEntrada
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.indicadores import (
     CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
     CompararPeriodos)
+from app.services.use_cases.reportes_generados import GenerarReporteConsolidado
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -19,6 +21,7 @@ TIPO_PERIODO = Query(None, description='"semanal" o "mensual"')
 FECHA_REFERENCIA = Query(None, description="Fecha que pertenece al periodo (AAAA-MM-DD)")
 PERIODO_NO_VALIDO = [{"campo": "tipoPeriodo", "detalle": 'Debe ser "semanal" o "mensual"'}]
 SEMANA = {"tipo": "semanal", "desde": "2026-11-16T00:00", "hasta": "2026-11-22T23:59"}
+SEMANA_FECHAS = {"tipo": "semanal", "desde": "2026-11-16", "hasta": "2026-11-22"}
 VACIA = {"tipo": "semanal", "desde": "2026-12-21T00:00", "hasta": "2026-12-27T23:59"}
 
 
@@ -285,3 +288,37 @@ def comparar_periodos(
 ):
     mensaje, datos = CompararPeriodos(db).ejecutar(tipoPeriodo, fechaReferencia)
     return responder(200, mensaje, datos, funcionalidad="FUN-60")
+
+
+@router.post(
+    "/consolidado",
+    tags=INDICADORES,
+    summary="HU-61 Generar un reporte consolidado de consumo y emisiones por periodo",
+    description="Ejecuta los cálculos de HU-56, HU-57 y HU-58 con los mismos parámetros, ordena el desglose por "
+                "vehículo de menor a mayor consumo por kilómetro y guarda el reporte con su tipo, periodo, filtros, "
+                "fecha de generación y usuario. Requiere el permiso FUN-61 (IC-01).",
+    response_model=RespuestaEstandar, status_code=201,
+    openapi_extra=ruta("FUN-61", GenerarReporteConsolidado.MENSAJE_503),
+    responses={
+        201: ejemplo(201, "Reporte consolidado generado", {
+            "idReporte": "RPT-0031", "tipo": "consolidado", "periodo": SEMANA_FECHAS,
+            "indicadoresConsumo": {"consumoTotalRegistradoL": 102.6, "eficienciaLkm": 0.1236, "desviacionPct": 4.32},
+            "indicadoresEmisiones": {"emisionesTotalesKgCO2": 266.76},
+            "desgloseVehiculos": ["SXR-215", "WFN-731", "TTK-482"], "generadoPor": "91234567"}, None, "FUN-61"),
+        **SIN_SESION,
+        403: ejemplo(403, "No tiene permiso para generar reportes", None, [{
+            "campo": "sesion",
+            "detalle": "El rol Coordinador de operaciones no tiene autorizada la operación FUN-61"}], "FUN-61"),
+        422: _periodo_no_valido("FUN-61"),
+        503: {"description": GenerarReporteConsolidado.MENSAJE_503},
+    },
+)
+def generar_reporte_consolidado(
+    entrada: ReporteConsolidadoEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso("FUN-61", "No tiene permiso para generar reportes")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or ReporteConsolidadoEntrada()
+    datos = GenerarReporteConsolidado(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia, entrada.placa,
+                                                   entrada.sede, sesion.documento)
+    return responder(201, "Reporte consolidado generado", datos, funcionalidad="FUN-61")

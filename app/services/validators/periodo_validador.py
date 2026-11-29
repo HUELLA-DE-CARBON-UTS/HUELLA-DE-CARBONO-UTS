@@ -21,6 +21,9 @@ class Periodo:
     def con_horas(self) -> dict:
         return {"tipo": self.tipo, "desde": f"{self.desde.isoformat()}T00:00", "hasta": f"{self.hasta.isoformat()}T23:59"}
 
+    def en_fechas(self) -> dict:
+        return {"tipo": self.tipo, "desde": self.desde.isoformat(), "hasta": self.hasta.isoformat()}
+
     def anterior(self) -> "Periodo":
         return rango(self.tipo, self.desde - timedelta(days=1))
 
