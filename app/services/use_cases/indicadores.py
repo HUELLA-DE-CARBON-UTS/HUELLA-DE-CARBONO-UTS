@@ -25,6 +25,10 @@ def _con_consumo(filas: list[tuple]) -> list:
     return [resultado for _, resultado in filas if resultado.estado_consumo == "completo"]
 
 
+def _con_emisiones(filas: list[tuple]) -> list:
+    return [resultado for _, resultado in filas if resultado.estado_emisiones == "completo"]
+
+
 def indicadores_consumo(filas: list[tuple]) -> dict:
     numero = len(filas)
     distancia = sum(resultado.distancia_km for _, resultado in filas)
@@ -41,6 +45,17 @@ def indicadores_consumo(filas: list[tuple]) -> dict:
     }
 
 
+def indicadores_emisiones(filas: list[tuple]) -> dict:
+    calculados = _con_emisiones(filas)
+    total = sum(resultado.emisiones_kgco2 for resultado in calculados)
+    distancia = sum(resultado.distancia_km for resultado in calculados)
+    return {
+        "numeroRecorridos": len(calculados), "emisionesTotalesKgCO2": round(total, 2),
+        "promedioPorRecorridoKgCO2": _division(total, len(calculados), 2),
+        "emisionesPorKm": _division(total, distancia, 4),
+    }
+
+
 class CalcularIndicadoresConsumo:
 
     MENSAJE_503 = "No fue posible calcular los indicadores de consumo"
@@ -54,5 +69,22 @@ class CalcularIndicadoresConsumo:
         with transaccion(self.db, self.MENSAJE_503):
             indicadores = indicadores_consumo(filas_periodo(self.db, periodo, placa, sede))
         mensaje = "Indicadores de consumo calculados" if indicadores["numeroRecorridos"] else \
+            "Sin recorridos en el periodo"
+        return mensaje, {"periodo": periodo.con_horas(), **indicadores}
+
+
+class CalcularIndicadoresEmisiones:
+
+    MENSAJE_503 = "No fue posible calcular los indicadores de emisiones"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, tipo_periodo, fecha_referencia, placa=None, sede=None) -> tuple[str, dict]:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia)
+        placa, sede = validar_placa(placa), limpiar(sede) or None
+        with transaccion(self.db, self.MENSAJE_503):
+            indicadores = indicadores_emisiones(filas_periodo(self.db, periodo, placa, sede))
+        mensaje = "Indicadores de emisiones calculados" if indicadores["numeroRecorridos"] else \
             "Sin recorridos en el periodo"
         return mensaje, {"periodo": periodo.con_horas(), **indicadores}
