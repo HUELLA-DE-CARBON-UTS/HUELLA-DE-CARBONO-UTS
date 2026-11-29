@@ -5,7 +5,7 @@ from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
-from app.services.use_cases.indicadores import CalcularIndicadoresConsumo
+from app.services.use_cases.indicadores import CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -136,3 +136,39 @@ def calcular_indicadores_consumo(
 ):
     mensaje, datos = CalcularIndicadoresConsumo(db).ejecutar(tipoPeriodo, fechaReferencia, placa, sede)
     return responder(200, mensaje, datos, funcionalidad="FUN-56")
+
+
+@router.get(
+    "/indicadores/emisiones",
+    tags=INDICADORES,
+    summary="HU-57 Calcular los indicadores de emisiones de una semana o un mes",
+    description="Con la misma regla de periodo de HU-56, toma los recorridos «cerrados» con emisiones calculadas "
+                "(IC-09 e IC-10) y calcula las emisiones totales, el promedio por recorrido y las emisiones por "
+                "kilómetro. Sin recorridos, los indicadores quedan en 0. Filtros opcionales por placa o sede. "
+                "Requiere el permiso FUN-57 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-57", CalcularIndicadoresEmisiones.MENSAJE_503),
+    responses={
+        200: _con_ejemplos(
+            ("Indicadores de emisiones calculados", ejemplo(200, "Indicadores de emisiones calculados", {
+                "periodo": SEMANA, "numeroRecorridos": 3, "emisionesTotalesKgCO2": 266.76,
+                "promedioPorRecorridoKgCO2": 88.92, "emisionesPorKm": 0.3214}, None, "FUN-57")),
+            ("Sin recorridos en el periodo", ejemplo(200, "Sin recorridos en el periodo", {
+                "periodo": VACIA, "numeroRecorridos": 0, "emisionesTotalesKgCO2": 0, "promedioPorRecorridoKgCO2": 0,
+                "emisionesPorKm": 0}, None, "FUN-57"))),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-57", "No tiene permiso para calcular los indicadores de emisiones"),
+        422: _periodo_no_valido("FUN-57"),
+        503: {"description": CalcularIndicadoresEmisiones.MENSAJE_503},
+    },
+)
+def calcular_indicadores_emisiones(
+    tipoPeriodo: str | None = TIPO_PERIODO,
+    fechaReferencia: str | None = FECHA_REFERENCIA,
+    placa: str | None = Query(None, description="Placa del vehículo (AAA-000)"),
+    sede: str | None = Query(None, description="Nombre o identificador (SED-XX) de la sede"),
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-57", "No tiene permiso para calcular los indicadores de emisiones")),
+    db: Session = Depends(get_db),
+):
+    mensaje, datos = CalcularIndicadoresEmisiones(db).ejecutar(tipoPeriodo, fechaReferencia, placa, sede)
+    return responder(200, mensaje, datos, funcionalidad="FUN-57")
