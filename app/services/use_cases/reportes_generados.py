@@ -1,7 +1,9 @@
+import re
+
 from sqlalchemy.orm import Session
 
 from app.domain.entities.reporte import Reporte
-from app.domain.exceptions.errores import DatosNoValidos, NoEncontrado
+from app.domain.exceptions.errores import DatosNoValidos, NoEncontrado, SolicitudIncorrecta
 from app.domain.value_objects.fecha import ahora
 from app.repositories.adapters.reporte_repositorio_sqlalchemy import ReporteRepositorioSQLAlchemy
 from app.services.use_cases.indicadores import (
@@ -16,7 +18,9 @@ CONSOLIDADO = "consolidado"
 RANKING = "ranking de eficiencia"
 EMISIONES_SEDE = "emisiones por sede"
 TIPOS_REPORTE = (CONSOLIDADO, RANKING, EMISIONES_SEDE)
+FORMATO_ID_REPORTE = re.compile(r"^RPT-\d{4,}$")
 MENSAJE_DATOS = "Los datos del reporte no son válidos"
+NOTA = "Información del momento en que se generó el reporte; no se recalcula"
 
 
 def registrar_reporte(db: Session, tipo: str, periodo: Periodo, filtros: dict, contenido: dict,
@@ -151,3 +155,27 @@ class ConsultarReportes:
         reportes.sort(key=lambda r: (r.fecha_generacion, r.id_reporte), reverse=True)
         return [{"idReporte": r.id_reporte, "tipo": r.tipo, "periodo": r.periodo(),
                  "fechaGeneracion": r.fecha_generacion.isoformat(), "usuario": r.usuario} for r in reportes]
+
+
+class ConsultarReporte:
+
+    MENSAJE_503 = "No fue posible consultar el reporte"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, id_reporte) -> dict:
+        id_reporte = limpiar(id_reporte).upper()
+        if not FORMATO_ID_REPORTE.match(id_reporte):
+            raise SolicitudIncorrecta("El identificador del reporte no es válido", [
+                {"campo": "idReporte", "detalle": "Debe tener el formato RPT-0000"}])
+        with transaccion(self.db, self.MENSAJE_503):
+            reporte = ReporteRepositorioSQLAlchemy(self.db).buscar(id_reporte)
+        if reporte is None:
+            raise NoEncontrado("Reporte no encontrado", [
+                {"campo": "idReporte", "detalle": f"No existe el reporte {id_reporte}"}])
+        parametros = {"tipoPeriodo": reporte.tipo_periodo, "fechaReferencia": reporte.fecha_referencia.isoformat(),
+                      "filtros": reporte.filtros}
+        return {"idReporte": reporte.id_reporte, "tipo": reporte.tipo, "parametros": parametros,
+                "fechaGeneracion": reporte.fecha_generacion.isoformat(), "autor": reporte.usuario,
+                "contenido": reporte.contenido, "nota": NOTA}

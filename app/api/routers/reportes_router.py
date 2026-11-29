@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, Path, Query
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import SesionUsuario
@@ -10,7 +10,8 @@ from app.services.use_cases.indicadores import (
     CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
     CompararPeriodos)
 from app.services.use_cases.reportes_generados import (
-    ConsultarReportes, GenerarRankingEficiencia, GenerarReporteConsolidado, GenerarReporteEmisionesSede)
+    ConsultarReporte, ConsultarReportes, GenerarRankingEficiencia, GenerarReporteConsolidado,
+    GenerarReporteEmisionesSede)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -431,3 +432,36 @@ def consultar_reportes(
 ):
     datos = ConsultarReportes(db).ejecutar(fechaInicial, fechaFinal, tipo, usuario)
     return responder(200, "Consulta de reportes exitosa", datos, funcionalidad="FUN-64")
+
+
+@router.get(
+    "/{idReporte}",
+    tags=INDICADORES,
+    summary="HU-65 Consultar el contenido de un reporte tal como se generó",
+    description="Verifica que el reporte exista y retorna sus parámetros (tipo, periodo y filtros), la fecha de "
+                "generación, el autor y el contenido tal como se guardó, sin recalcularlo. Requiere el permiso FUN-65 "
+                "(IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-65", ConsultarReporte.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Consulta del reporte exitosa", {
+            "idReporte": "RPT-0031", "tipo": "consolidado",
+            "parametros": {"tipoPeriodo": "semanal", "fechaReferencia": "2026-11-18", "filtros": {}},
+            "fechaGeneracion": "2026-11-23T08:05:00-05:00", "autor": "91234567",
+            "contenido": {"consumoTotalRegistradoL": 102.6, "emisionesTotalesKgCO2": 266.76},
+            "nota": "Información del momento en que se generó el reporte; no se recalcula"}, None, "FUN-65"),
+        400: ejemplo(400, "El identificador del reporte no es válido", None,
+                     [{"campo": "idReporte", "detalle": "Debe tener el formato RPT-0000"}], "FUN-65"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-65", "No tiene permiso para consultar el reporte"),
+        404: ejemplo(404, "Reporte no encontrado", None,
+                     [{"campo": "idReporte", "detalle": "No existe el reporte RPT-9999"}], "FUN-65"),
+        503: {"description": ConsultarReporte.MENSAJE_503},
+    },
+)
+def consultar_reporte(
+    idReporte: str = Path(..., description="Identificador del reporte, por ejemplo RPT-0031"),
+    _sesion: SesionUsuario = Depends(requiere_permiso("FUN-65", "No tiene permiso para consultar el reporte")),
+    db: Session = Depends(get_db),
+):
+    datos = ConsultarReporte(db).ejecutar(idReporte)
+    return responder(200, "Consulta del reporte exitosa", datos, funcionalidad="FUN-65")
