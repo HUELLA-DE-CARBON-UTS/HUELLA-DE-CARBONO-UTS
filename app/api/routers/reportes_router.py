@@ -6,8 +6,8 @@ from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.indicadores import (
-    CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes,
-    CalcularIndicadoresVehiculos)
+    CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
+    CompararPeriodos)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -246,3 +246,42 @@ def calcular_indicadores_sedes(
 ):
     datos = CalcularIndicadoresSedes(db).ejecutar(tipoPeriodo, fechaReferencia)
     return responder(200, "Indicadores por sede calculados", datos, funcionalidad="FUN-59")
+
+
+@router.get(
+    "/indicadores/comparativo",
+    tags=INDICADORES,
+    summary="HU-60 Comparar un periodo con el inmediatamente anterior",
+    description="Calcula los indicadores de HU-56 y HU-57 para el periodo de la fecha de referencia y para el periodo "
+                "anterior del mismo tipo, y la variación porcentual del consumo total, la eficiencia y las emisiones. "
+                "Una variación negativa en consumo o emisiones es una mejora. Si un periodo no tiene recorridos, lo "
+                "informa y omite la variación. Requiere el permiso FUN-60 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-60", CompararPeriodos.MENSAJE_503),
+    responses={
+        200: _con_ejemplos(
+            ("Comparación de periodos calculada", ejemplo(200, "Comparación de periodos calculada", {
+                "periodoActual": {"desde": "2026-11-16", "hasta": "2026-11-22", "consumoTotalL": 102.6,
+                                  "eficienciaLkm": 0.1236, "emisionesKgCO2": 266.76},
+                "periodoAnterior": {"desde": "2026-11-09", "hasta": "2026-11-15", "consumoTotalL": 110.4,
+                                    "eficienciaLkm": 0.1302, "emisionesKgCO2": 287.04},
+                "variacionPct": {"consumoTotal": -7.07, "eficiencia": -5.07, "emisiones": -7.07},
+                "interpretacion": "mejora en consumo y emisiones"}, None, "FUN-60")),
+            ("No es posible calcular la variación", ejemplo(200, "No es posible calcular la variación", {
+                "periodoActual": {"desde": "2026-11-09", "hasta": "2026-11-15", "consumoTotalL": 110.4,
+                                  "eficienciaLkm": 0.1302, "emisionesKgCO2": 287.04},
+                "periodoAnterior": {"desde": "2026-11-02", "hasta": "2026-11-08", "sinRecorridos": True},
+                "variacionPct": None}, None, "FUN-60"))),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-60", "No tiene permiso para comparar periodos"),
+        422: _periodo_no_valido("FUN-60"),
+        503: {"description": CompararPeriodos.MENSAJE_503},
+    },
+)
+def comparar_periodos(
+    tipoPeriodo: str | None = TIPO_PERIODO,
+    fechaReferencia: str | None = FECHA_REFERENCIA,
+    _sesion: SesionUsuario = Depends(requiere_permiso("FUN-60", "No tiene permiso para comparar periodos")),
+    db: Session = Depends(get_db),
+):
+    mensaje, datos = CompararPeriodos(db).ejecutar(tipoPeriodo, fechaReferencia)
+    return responder(200, mensaje, datos, funcionalidad="FUN-60")
