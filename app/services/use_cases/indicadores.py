@@ -16,6 +16,16 @@ def _desviacion(registrado: float, estimado: float) -> float | None:
     return round((registrado - estimado) / estimado * 100, 2) if estimado else None
 
 
+def participaciones(valores: list[float]) -> list[float]:
+    total = sum(valores)
+    if not total:
+        return [0 for _ in valores]
+    porcentajes = [round(valor / total * 100, 2) for valor in valores]
+    mayor = porcentajes.index(max(porcentajes))
+    porcentajes[mayor] = round(100 - sum(p for i, p in enumerate(porcentajes) if i != mayor), 2)
+    return porcentajes
+
+
 def filas_periodo(db: Session, periodo: Periodo, placa: str | None = None, sede: str | None = None) -> list[tuple]:
     recorridos = consultar_recorridos_cerrados(db, periodo.desde, periodo.hasta, placa=placa, sede=sede)
     resultados = consultar_resultados_por_recorridos(db, [r["codigoRecorrido"] for r in recorridos])
@@ -82,6 +92,20 @@ def indicadores_por_vehiculo(filas: list[tuple]) -> list[dict]:
     return sorted(vehiculos, key=lambda v: (-v["consumoRegistradoL"], v["placa"]))
 
 
+def indicadores_por_sede(filas: list[tuple]) -> list[dict]:
+    sedes = []
+    for sede, grupo in _agrupar(filas, "sede").items():
+        resumen = _resumen_grupo(grupo)
+        sedes.append({"sede": sede, "recorridos": resumen["recorridos"], "distanciaKm": resumen["distanciaKm"],
+                      "consumoRegistradoL": resumen["consumoRegistradoL"], "eficienciaLkm": resumen["eficienciaLkm"],
+                      "emisionesKgCO2": resumen["emisionesKgCO2"]})
+    sedes.sort(key=lambda s: (-s["consumoRegistradoL"], s["sede"]))
+    for sede, consumo, emisiones in zip(sedes, participaciones([s["consumoRegistradoL"] for s in sedes]),
+                                        participaciones([s["emisionesKgCO2"] for s in sedes])):
+        sede["participacionConsumoPct"], sede["participacionEmisionesPct"] = consumo, emisiones
+    return sedes
+
+
 def _sin_recorridos(periodo: Periodo, detalle: str) -> NoEncontrado:
     return NoEncontrado("Sin recorridos en el periodo", [
         {"campo": "periodo", "detalle": f"{detalle} entre {periodo.desde.isoformat()} y {periodo.hasta.isoformat()}"}])
@@ -136,3 +160,19 @@ class CalcularIndicadoresVehiculos:
         if not vehiculos:
             raise _sin_recorridos(periodo, "Ningún vehículo tiene recorridos cerrados")
         return {"periodo": periodo.con_horas(), "vehiculos": vehiculos}
+
+
+class CalcularIndicadoresSedes:
+
+    MENSAJE_503 = "No fue posible calcular los indicadores por sede"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def ejecutar(self, tipo_periodo, fecha_referencia) -> dict:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia)
+        with transaccion(self.db, self.MENSAJE_503):
+            sedes = indicadores_por_sede(filas_periodo(self.db, periodo))
+        if not sedes:
+            raise _sin_recorridos(periodo, "No hay recorridos cerrados")
+        return {"periodo": periodo.con_horas(), "sedes": sedes}
