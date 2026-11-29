@@ -4,12 +4,13 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
-from app.api.schemas.reporte import ReporteConsolidadoEntrada, RankingEficienciaEntrada
+from app.api.schemas.reporte import ReporteConsolidadoEntrada, ReporteEmisionesSedeEntrada, RankingEficienciaEntrada
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.indicadores import (
     CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
     CompararPeriodos)
-from app.services.use_cases.reportes_generados import GenerarRankingEficiencia, GenerarReporteConsolidado
+from app.services.use_cases.reportes_generados import (
+    GenerarRankingEficiencia, GenerarReporteConsolidado, GenerarReporteEmisionesSede)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -360,3 +361,38 @@ def generar_ranking_eficiencia(
     datos = GenerarRankingEficiencia(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia, entrada.sede,
                                                   entrada.minimoRecorridos, sesion.documento)
     return responder(201, "Ranking de eficiencia generado", datos, funcionalidad="FUN-62")
+
+
+@router.post(
+    "/emisiones-sede",
+    tags=INDICADORES,
+    summary="HU-63 Generar el reporte de emisiones por sede con su participación",
+    description="Usa los indicadores por sede de HU-59, calcula la participación de cada sede en las emisiones "
+                "totales, ordena de mayor a menor emisión y guarda el reporte con sus parámetros, fecha y usuario. "
+                "Requiere el permiso FUN-63 (IC-01).",
+    response_model=RespuestaEstandar, status_code=201,
+    openapi_extra=ruta("FUN-63", GenerarReporteEmisionesSede.MENSAJE_503),
+    responses={
+        201: ejemplo(201, "Reporte de emisiones por sede generado", {
+            "idReporte": "RPT-0033", "periodo": SEMANA_FECHAS, "sedes": [
+                {"sede": "Bucaramanga", "emisionesKgCO2": 221.0, "participacionPct": 82.85},
+                {"sede": "Cúcuta", "emisionesKgCO2": 45.76, "participacionPct": 17.15}],
+            "emisionesTotalesKgCO2": 266.76}, None, "FUN-63"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-63", "No tiene permiso para generar reportes"),
+        404: ejemplo(404, "Sin recorridos en el periodo", None, [{
+            "campo": "periodo", "detalle": "No hay recorridos cerrados con emisiones entre 2026-12-21 y 2026-12-27"}],
+            "FUN-63"),
+        422: _periodo_no_valido("FUN-63"),
+        503: {"description": GenerarReporteEmisionesSede.MENSAJE_503},
+    },
+)
+def generar_reporte_emisiones_sede(
+    entrada: ReporteEmisionesSedeEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso("FUN-63", "No tiene permiso para generar reportes")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or ReporteEmisionesSedeEntrada()
+    datos = GenerarReporteEmisionesSede(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia,
+                                                     sesion.documento)
+    return responder(201, "Reporte de emisiones por sede generado", datos, funcionalidad="FUN-63")

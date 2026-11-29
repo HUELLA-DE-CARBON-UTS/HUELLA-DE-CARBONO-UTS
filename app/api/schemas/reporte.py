@@ -20,3 +20,10 @@ class RankingEficienciaEntrada(BaseModel):
 
     model_config = {"json_schema_extra": {"examples": [{
         "tipoPeriodo": "semanal", "fechaReferencia": "2026-11-18", "minimoRecorridos": 1}]}}
+
+
+class ReporteEmisionesSedeEntrada(BaseModel):
+    tipoPeriodo: str | None = Field(None, description='"semanal" o "mensual"')
+    fechaReferencia: str | None = Field(None, description="Fecha que pertenece al periodo (AAAA-MM-DD)")
+
+    model_config = {"json_schema_extra": {"examples": [{"tipoPeriodo": "semanal", "fechaReferencia": "2026-11-18"}]}}
