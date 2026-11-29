@@ -176,3 +176,49 @@ class CalcularIndicadoresSedes:
         if not sedes:
             raise _sin_recorridos(periodo, "No hay recorridos cerrados")
         return {"periodo": periodo.con_horas(), "sedes": sedes}
+
+
+def _variacion(actual: float, anterior: float) -> float | None:
+    return round((actual - anterior) / anterior * 100, 2) if anterior else None
+
+
+def _interpretar(consumo: float | None, emisiones: float | None) -> str:
+    def sentido(valor):
+        if valor is None or valor == 0:
+            return "sin variación"
+        return "mejora" if valor < 0 else "aumento"
+    consumo, emisiones = sentido(consumo), sentido(emisiones)
+    if consumo == emisiones:
+        return f"{consumo} en consumo y emisiones"
+    return f"{consumo} en consumo y {emisiones} en emisiones"
+
+
+class CompararPeriodos:
+
+    MENSAJE_503 = "No fue posible comparar los periodos"
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def _bloque(self, periodo: Periodo) -> dict:
+        filas = filas_periodo(self.db, periodo)
+        fechas = {"desde": periodo.desde.isoformat(), "hasta": periodo.hasta.isoformat()}
+        if not filas:
+            return {**fechas, "sinRecorridos": True}
+        consumo, emisiones = indicadores_consumo(filas), indicadores_emisiones(filas)
+        return {**fechas, "consumoTotalL": consumo["consumoTotalRegistradoL"], "eficienciaLkm": consumo["eficienciaLkm"],
+                "emisionesKgCO2": emisiones["emisionesTotalesKgCO2"]}
+
+    def ejecutar(self, tipo_periodo, fecha_referencia) -> tuple[str, dict]:
+        periodo = validar_periodo(tipo_periodo, fecha_referencia)
+        with transaccion(self.db, self.MENSAJE_503):
+            actual, anterior = self._bloque(periodo), self._bloque(periodo.anterior())
+        if actual.get("sinRecorridos") or anterior.get("sinRecorridos"):
+            return "No es posible calcular la variación", {
+                "periodoActual": actual, "periodoAnterior": anterior, "variacionPct": None}
+        variacion = {"consumoTotal": _variacion(actual["consumoTotalL"], anterior["consumoTotalL"]),
+                     "eficiencia": _variacion(actual["eficienciaLkm"], anterior["eficienciaLkm"]),
+                     "emisiones": _variacion(actual["emisionesKgCO2"], anterior["emisionesKgCO2"])}
+        return "Comparación de periodos calculada", {
+            "periodoActual": actual, "periodoAnterior": anterior, "variacionPct": variacion,
+            "interpretacion": _interpretar(variacion["consumoTotal"], variacion["emisiones"])}
