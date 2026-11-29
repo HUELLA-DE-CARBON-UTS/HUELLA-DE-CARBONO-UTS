@@ -8,7 +8,8 @@ from app.api.schemas.catalogo import (
     CombustibleEntrada, FactorConsumoEntrada, FactorEmisionEntrada, InactivacionEntrada, TipoVehiculoEntrada)
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.catalogo_combustibles import (
-    ActualizarFactorEmision, ConsultarCombustibles, ConsultarHistoricoEmision, RegistrarCombustible)
+    ActualizarFactorEmision, ConsultarCombustibles, ConsultarHistoricoEmision, InactivarCombustible,
+    RegistrarCombustible)
 from app.services.use_cases.catalogo_vehiculos import (
     ActualizarFactorConsumo, ConsultarHistoricoConsumo, ConsultarTiposVehiculo, InactivarTipoVehiculo,
     RegistrarTipoVehiculo)
@@ -315,3 +316,37 @@ def inactivar_tipo_vehiculo(
     entrada = entrada or InactivacionEntrada()
     datos = InactivarTipoVehiculo(db).ejecutar(idTipo, entrada.motivo, sesion.documento)
     return responder(200, "Tipo de vehículo inactivado correctamente", datos, funcionalidad="FUN-25")
+
+
+@router.patch(
+    "/combustibles/{idCombustible}/estado",
+    summary="HU-30 Inactivar un combustible que ningún vehículo activo utiliza",
+    description="Verifica que el combustible exista y esté activo y que ningún vehículo activo lo use (IC-16); si "
+                "los hay, indica cuántos. Cambia el estado a «inactivo», conserva sus factores históricos y guarda el "
+                "motivo, la fecha y el responsable. Requiere el permiso FUN-30 (IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-30", InactivarCombustible.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Tipo de combustible inactivado correctamente", {
+            "idCombustible": "CB-03", "nombre": "Gasolina corriente", "estado": "inactivo",
+            "motivo": "La flota de carga ya no tiene vehículos a gasolina"}, None, "FUN-30"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-30", "No tiene permiso para inactivar combustibles"),
+        404: ejemplo(404, "Combustible no encontrado", None, [
+            {"campo": "idCombustible", "detalle": "No existe un combustible activo con el identificador CB-09"}],
+            "FUN-30"),
+        409: ejemplo(409, "El combustible tiene vehículos activos", None, [
+            {"campo": "idCombustible", "detalle": "El combustible CB-01 lo usan 12 vehículos activos"}], "FUN-30"),
+        422: ejemplo(422, "Los datos de la inactivación no son válidos", None,
+                     [{"campo": "motivo", "detalle": "El motivo es obligatorio"}], "FUN-30"),
+        503: {"description": InactivarCombustible.MENSAJE_503},
+    },
+)
+def inactivar_combustible(
+    idCombustible: str = Path(..., description="Identificador del combustible, por ejemplo CB-03"),
+    entrada: InactivacionEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso("FUN-30", "No tiene permiso para inactivar combustibles")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or InactivacionEntrada()
+    datos = InactivarCombustible(db).ejecutar(idCombustible, entrada.motivo, sesion.documento)
+    return responder(200, "Tipo de combustible inactivado correctamente", datos, funcionalidad="FUN-30")

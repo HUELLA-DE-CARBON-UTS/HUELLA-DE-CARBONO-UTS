@@ -4,7 +4,9 @@ from app.domain.entities.catalogo import ElementoCatalogo, Factor
 from app.domain.exceptions.errores import Conflicto, DatosNoValidos, NoEncontrado
 from app.repositories.adapters.catalogo_repositorio_sqlalchemy import COMBUSTIBLES, CatalogoRepositorioSQLAlchemy
 from app.services.mappers import api
-from app.services.use_cases.catalogo_comun import factor_del_dia, hoy, plural_estado, reemplazar_factor
+from app.services.contratos.ic16_consultar_vehiculos_por_criterio import placas_activas_con
+from app.services.use_cases.catalogo_comun import (
+    factor_del_dia, hoy, inactivar, motivo_obligatorio, plural_estado, reemplazar_factor, vehiculos_activos)
 from app.services.use_cases.transaccion import transaccion
 from app.services.validators import catalogo_validador as v
 
@@ -145,3 +147,29 @@ class ConsultarHistoricoEmision:
                      "vigenteHasta": f.vigente_hasta.isoformat() if f.vigente_hasta else None,
                      "fuente": f.fuente, "responsable": f.responsable, "vigente": f.vigente_hasta is None}
                     for f in self.repositorio.factores(id_combustible)]
+
+
+class InactivarCombustible:
+
+    MENSAJE_503 = "No fue posible inactivar el tipo de combustible"
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.repositorio = CatalogoRepositorioSQLAlchemy(db, COMBUSTIBLES)
+
+    def ejecutar(self, id_combustible: str, motivo: str | None, responsable: str) -> dict:
+        id_combustible = (id_combustible or "").strip().upper()
+        motivo = motivo_obligatorio(motivo)
+        with transaccion(self.db, self.MENSAJE_503):
+            combustible = self.repositorio.buscar(id_combustible)
+            if combustible is None or combustible.estado != "activo":
+                raise _no_encontrado(id_combustible, True)
+            activos = len(placas_activas_con(self.db, id_combustible=id_combustible))
+            if activos:
+                usan = "lo usa" if activos == 1 else "lo usan"
+                raise Conflicto("El combustible tiene vehículos activos", [{
+                    "campo": "idCombustible",
+                    "detalle": f"El combustible {id_combustible} {usan} {vehiculos_activos(activos)}"}])
+            inactivar(self.repositorio, "combustible", id_combustible, motivo, responsable)
+            self.db.commit()
+        return {"idCombustible": id_combustible, "nombre": combustible.nombre, "estado": "inactivo", "motivo": motivo}
