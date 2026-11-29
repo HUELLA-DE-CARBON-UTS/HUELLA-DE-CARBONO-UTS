@@ -4,12 +4,12 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import SesionUsuario
 from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
-from app.api.schemas.reporte import ReporteConsolidadoEntrada
+from app.api.schemas.reporte import ReporteConsolidadoEntrada, RankingEficienciaEntrada
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.indicadores import (
     CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes, CalcularIndicadoresVehiculos,
     CompararPeriodos)
-from app.services.use_cases.reportes_generados import GenerarReporteConsolidado
+from app.services.use_cases.reportes_generados import GenerarRankingEficiencia, GenerarReporteConsolidado
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -322,3 +322,41 @@ def generar_reporte_consolidado(
     datos = GenerarReporteConsolidado(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia, entrada.placa,
                                                    entrada.sede, sesion.documento)
     return responder(201, "Reporte consolidado generado", datos, funcionalidad="FUN-61")
+
+
+@router.post(
+    "/ranking-eficiencia",
+    tags=INDICADORES,
+    summary="HU-62 Generar el ranking de eficiencia de la flota",
+    description="Usa los indicadores por vehículo de HU-58, excluye los vehículos con menos recorridos que el mínimo "
+                "indicado, los ordena de menor a mayor consumo por kilómetro y señala los tres mejores y los tres con "
+                "mayor consumo. El reporte queda registrado. Requiere el permiso FUN-62 (IC-01).",
+    response_model=RespuestaEstandar, status_code=201,
+    openapi_extra=ruta("FUN-62", GenerarRankingEficiencia.MENSAJE_503),
+    responses={
+        201: ejemplo(201, "Ranking de eficiencia generado", {
+            "idReporte": "RPT-0032", "periodo": SEMANA_FECHAS, "minimoRecorridos": 1, "ranking": [
+                {"posicion": 1, "placa": "SXR-215", "eficienciaLkm": 0.0978},
+                {"posicion": 2, "placa": "WFN-731", "eficienciaLkm": 0.12},
+                {"posicion": 3, "placa": "TTK-482", "eficienciaLkm": 0.1375}],
+            "mejores": ["SXR-215", "WFN-731", "TTK-482"], "mayorConsumo": ["TTK-482", "WFN-731", "SXR-215"]},
+            None, "FUN-62"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-62", "No tiene permiso para generar reportes"),
+        404: ejemplo(404, "No hay vehículos suficientes para el ranking", None, [
+            {"campo": "minimoRecorridos", "detalle": "Ningún vehículo tiene 5 o más recorridos en el periodo"}],
+            "FUN-62"),
+        422: ejemplo(422, "El mínimo de recorridos no es válido", None, [
+            {"campo": "minimoRecorridos", "detalle": "Debe ser un número entero mayor que 0"}], "FUN-62"),
+        503: {"description": GenerarRankingEficiencia.MENSAJE_503},
+    },
+)
+def generar_ranking_eficiencia(
+    entrada: RankingEficienciaEntrada | None = Body(None),
+    sesion: SesionUsuario = Depends(requiere_permiso("FUN-62", "No tiene permiso para generar reportes")),
+    db: Session = Depends(get_db),
+):
+    entrada = entrada or RankingEficienciaEntrada()
+    datos = GenerarRankingEficiencia(db).ejecutar(entrada.tipoPeriodo, entrada.fechaReferencia, entrada.sede,
+                                                  entrada.minimoRecorridos, sesion.documento)
+    return responder(201, "Ranking de eficiencia generado", datos, funcionalidad="FUN-62")
