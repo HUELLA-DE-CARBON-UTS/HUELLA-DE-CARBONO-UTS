@@ -30,6 +30,10 @@ class ReporteRepositorioSQLAlchemy:
         self.sesion.add(ReporteModelo(**{campo: getattr(reporte, campo) for campo in CAMPOS}))
         self.sesion.flush()
 
+    def buscar(self, id_reporte: str) -> Reporte | None:
+        modelo = self.sesion.get(ReporteModelo, id_reporte)
+        return _reporte(modelo) if modelo else None
+
     def listar(self, desde: date, hasta: date, tipo: str | None = None, usuario: str | None = None) -> list[Reporte]:
         reportes = [_reporte(m) for m in self.sesion.scalars(select(ReporteModelo))]
         return [r for r in reportes if desde <= r.fecha_generacion.date() <= hasta
