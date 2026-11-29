@@ -6,7 +6,8 @@ from app.api.dependencies.db import get_db
 from app.api.dependencies.roles import requiere_permiso
 from app.api.schemas.respuesta import RespuestaEstandar, ejemplo, responder, ruta
 from app.services.use_cases.indicadores import (
-    CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresVehiculos)
+    CalcularIndicadoresConsumo, CalcularIndicadoresEmisiones, CalcularIndicadoresSedes,
+    CalcularIndicadoresVehiculos)
 from app.services.use_cases.reportes_recorridos import ConsultarDesviaciones, ConsultarEmisionesPorVehiculo
 
 router = APIRouter(prefix="/api/v1/reportes", tags=["MOD-06 Gestión de Combustible y Emisiones"])
@@ -209,3 +210,39 @@ def calcular_indicadores_vehiculos(
 ):
     datos = CalcularIndicadoresVehiculos(db).ejecutar(tipoPeriodo, fechaReferencia, sede)
     return responder(200, "Indicadores por vehículo calculados", datos, funcionalidad="FUN-58")
+
+
+@router.get(
+    "/indicadores/sedes",
+    tags=INDICADORES,
+    summary="HU-59 Calcular los indicadores de cada sede en un periodo",
+    description="Asigna cada recorrido «cerrado» del periodo a la sede de su vehículo (IC-09) y calcula por sede los "
+                "recorridos, la distancia, el consumo registrado, la eficiencia en L/km, las emisiones y su "
+                "participación porcentual en el consumo y en las emisiones totales. Requiere el permiso FUN-59 "
+                "(IC-01).",
+    response_model=RespuestaEstandar, openapi_extra=ruta("FUN-59", CalcularIndicadoresSedes.MENSAJE_503),
+    responses={
+        200: ejemplo(200, "Indicadores por sede calculados", {"periodo": SEMANA, "sedes": [
+            {"sede": "Bucaramanga", "recorridos": 2, "distanciaKm": 650, "consumoRegistradoL": 85.0,
+             "eficienciaLkm": 0.1308, "emisionesKgCO2": 221.0, "participacionConsumoPct": 82.85,
+             "participacionEmisionesPct": 82.85},
+            {"sede": "Cúcuta", "recorridos": 1, "distanciaKm": 180, "consumoRegistradoL": 17.6,
+             "eficienciaLkm": 0.0978, "emisionesKgCO2": 45.76, "participacionConsumoPct": 17.15,
+             "participacionEmisionesPct": 17.15}]}, None, "FUN-59"),
+        **SIN_SESION,
+        403: _sin_permiso("FUN-59", "No tiene permiso para calcular los indicadores por sede"),
+        404: ejemplo(404, "Sin recorridos en el periodo", None, [
+            {"campo": "periodo", "detalle": "No hay recorridos cerrados entre 2026-12-21 y 2026-12-27"}], "FUN-59"),
+        422: _periodo_no_valido("FUN-59"),
+        503: {"description": CalcularIndicadoresSedes.MENSAJE_503},
+    },
+)
+def calcular_indicadores_sedes(
+    tipoPeriodo: str | None = TIPO_PERIODO,
+    fechaReferencia: str | None = FECHA_REFERENCIA,
+    _sesion: SesionUsuario = Depends(requiere_permiso(
+        "FUN-59", "No tiene permiso para calcular los indicadores por sede")),
+    db: Session = Depends(get_db),
+):
+    datos = CalcularIndicadoresSedes(db).ejecutar(tipoPeriodo, fechaReferencia)
+    return responder(200, "Indicadores por sede calculados", datos, funcionalidad="FUN-59")
