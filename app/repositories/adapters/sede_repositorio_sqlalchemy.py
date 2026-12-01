@@ -56,6 +56,7 @@ class SedeRepositorioSQLAlchemy:
         modelo.ciudad = sede.ciudad
         modelo.direccion = sede.direccion
         modelo.responsable = sede.responsable
+        modelo.estado = sede.estado
         self.sesion.flush()
         return _a_entidad(modelo)
 
